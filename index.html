@@ -13,6 +13,7 @@ html,body{background:#06151f;color:var(--pale);font:16px var(--font);overscroll-
 #safe{top:env(safe-area-inset-top,0px);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px)}
 [hidden]{display:none!important}
 #toast{position:absolute;left:50%;top:17%;transform:translate(-50%,-8px);z-index:10;border-radius:12px;pointer-events:none;background:#061824ef;padding:12px 21px;border:1px solid #d0fff550;color:#fff5d2;text-align:center;opacity:0;transition:.16s;max-width:94%;width:max-content;font-weight:700;box-shadow:0 4px 24px #0005}
+#safe:has(#boss:not([hidden])) #toast{top:32%}
 #toast.show{transform:translate(-50%,0);opacity:1}
 button,select{min-width:48px;min-height:48px;background:linear-gradient(#244554,#142e3e);border:1px solid #a6d0cf50;box-shadow:inset 0 2px #fff1,0 3px 0 #04141f77;color:#ebfaf7;border-radius:12px;display:inline-flex;justify-content:center;align-items:center;gap:9px;font:700 16px var(--font);line-height:1.18;cursor:pointer;padding:9px 18px;transition:filter .13s,transform .13s;touch-action:manipulation;white-space:nowrap}
 select{width:100%;background:#102b38}
@@ -211,7 +212,9 @@ function valid(p){
  const whole=(n,max=1e10)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
  const good=g=>g&&/^[a-z0-9]{4,32}$/.test(g.id)&&typeof g.id==='string'&&whole(g.s,5)&&whole(g.t,5)&&whole(g.c,5)&&whole(g.art,35)&&g.art>0&&whole(g.base,2000)&&whole(g.dur,100)&&whole(g.en,15)&&whole(g.bless,120)&&Array.isArray(g.aff)&&g.aff.length<=4&&g.aff.every(a=>Array.isArray(a)&&whole(a[0],8)&&whole(a[1],40));
  if(!(p&&p.v===2&&whole(p.job,2)&&whole(p.unlock,5)&&whole(p.lv,150)&&p.lv>0&&['xp','gold','shards','rolls','kills','runs','wins','miss','legend','loot','setCount'].every(k=>whole(p[k]))&&['bag','eq','seen','best','claims'].every(k=>Array.isArray(p[k])&&p[k].length<50000)&&p.bag.every(good)&&p.eq.every((id,i)=>id==null||p.bag.some(g=>g.id===id&&g.s===i))&&(!p.started||p.eq[0])&&p.seen.every(n=>whole(n,37))&&p.best.every(n=>n===null||whole(n))&&p.claims.every(n=>whole(n,10))))return false;
- const m=p.mid;return !m||(p.started&&whole(m.ch,5)&&whole(m.room,10)&&whole(m.wave,3)&&whole(m.hp,100000)&&['coins','time','gold','shards','xp','loot','kills','pot','count'].every(k=>whole(m[k]))&&Array.isArray(m.tiers)&&m.tiers.length===6&&m.tiers.every(n=>whole(n))&&(!m.shop||(Array.isArray(m.shop)&&m.shop.length===3&&m.shop.every(g=>g===null||good(g))))&&(!m.card||m.card===true))
+ const m=p.mid;
+ if(m&&m.pending!=null&&!(Array.isArray(m.pending)&&m.pending.length<=120&&m.pending.every(good)))return false;
+ return !m||(p.started&&whole(m.ch,5)&&whole(m.room,10)&&whole(m.wave,3)&&whole(m.hp,100000)&&['coins','time','gold','shards','xp','loot','kills','pot','count'].every(k=>whole(m[k]))&&Array.isArray(m.tiers)&&m.tiers.length===6&&m.tiers.every(n=>whole(n))&&(!m.shop||(Array.isArray(m.shop)&&m.shop.length===3&&m.shop.every(g=>g===null||good(g))))&&(!m.card||m.card===true))
 }
 let savedOK=true,recovered=false;
 function readSave(){
@@ -604,12 +607,22 @@ const stat=()=>{S=effective();if(session)session.m.hp=clamp(session.m.hp,1,S.hp)
 const blankMid=ch=>({ch,room:0,wave:0,hp:effective(P.eq,[]).hp,coins:0,time:0,gold:0,shards:0,xp:0,loot:0,kills:0,pot:4,count:0,tiers:[0,0,0,0,0,0],card:false,shop:null});
 function checkpoint(){
  if(!session)return;
- P.mid=copy(session.m);P.mid.hp=Math.max(1,Math.round(P.mid.hp));save()
+ P.mid=copy(session.m);
+ if(B?.drops.length)P.mid.pending=B.drops.filter(d=>!d.got).map(d=>copy(d.g));
+ P.mid.hp=Math.max(1,Math.round(P.mid.hp));save()
 }
 function launch(resume=false){
  if(!P.started)startGear();
  let m=resume?copy(P.mid):blankMid(current);
- current=m.ch;session={m,buffs:[],choices:[]};stat();checkpoint();enterRoom()
+ current=m.ch;session={m,buffs:[],choices:[]};B=null;
+ let received=0;
+ if(m.pending?.length){
+   const left=m.pending.filter(g=>!P.bag.some(o=>o.id===g.id));
+   left.forEach(give);delete m.pending;
+   received=left.length
+ }
+ stat();checkpoint();enterRoom();
+ if(received)toast('已补收上次掉落的 '+received+' 件装备')
 }
 function enterRoom(){
  let m=session.m;B=null;stat();
@@ -679,7 +692,8 @@ function loot(g,x){
  chime('drop',g.t,b.chain);
  if(rare||b.chain>0){b.tint=colors[g.t];b.glow=rare?72:28;b.banner=rare?tier[g.t]+'降临 · '+nameOf(g):'连获 × '+(b.chain+1);b.rare=rare}
  if(rare){b.shake=6;if(g.t===5)b.slow=24}
- if(++b.earned>=5)session.wealth=true
+ if(++b.earned>=5)session.wealth=true;
+ b.dirty=true
 }
 function tickDrops(){
  for(const d of B.drops){
@@ -852,7 +866,7 @@ function tick(){
  }
  const target=clamp(b.x-W*.42,0,Math.max(0,b.edge+99-W));
  b.cam+=(target-b.cam)*(target>b.cam?.108:.059);
- if(b.t%180===0&&m.hp>0)checkpoint();
+ if((b.dirty||b.t%180===0)&&m.hp>0){b.dirty=false;checkpoint()}
  if(b.t%5===0)updateHUD()
 }
 
@@ -1033,6 +1047,7 @@ function other(){
  if(scene==='settings')return panel('游戏设置','<article><div class="line">音乐与音效'+btn('sound',P.muted?'已关闭':'已开启')+'</div><div class="line">自动追击与普攻'+btn('auto',P.auto?'已开启':'已关闭')+'</div><div class="line">减少闪光与震动'+btn('reduce',P.reduce?'已开启':'已关闭')+'</div><p>'+(savedOK?'进度保存在本机浏览器，换设备前请导出。':'存档不可用，请手动导出。')+'</p><div class="row">'+btn('export','导出存档')+btn('import','导入存档','','',!!session)+'</div></article>',back()+(document.fullscreenEnabled?btn('full','切换全屏','full'):''),'narrow')
 }
 function show(s){
+ if(scene!==s)$('#toast').classList.remove('show');
  releaseAll();scene=s;hud.hidden=s!=='play';menu.hidden=s==='play';menu.className=s==='home'?'title':'shade';
  if(s==='play'){menu.innerHTML='';makeHUD();updateHUD()}
  else{menu.innerHTML=({home:titleScreen,class:classScreen,map:mapScreen,bag:bagScreen,achieve:records,cards:blessing,shop:specials,event:specials,result:resultScreen}[s]||other)();icons()}
@@ -1192,7 +1207,7 @@ function frame(t){
   if(!document.hidden&&!stopped){
    const dt=lastTime===null?0:t-lastTime;now=t/1000;lastTime=t;
    simulate(dt);
-   if(scene==='play'||t-clock>=32){draw();clock=t}
+   if(t-clock>=(scene==='play'?6.4:32)){draw();clock=t}
    frames++;if(t-stamp>=1000){fps=Math.round(1000*frames/(t-stamp));stamp=t;frames=0}
   }
  }catch(e){errors.push(e.stack);stopped=true;toast('运行中断，请刷新后继续',8000)}
